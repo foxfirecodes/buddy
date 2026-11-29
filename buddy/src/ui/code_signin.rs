@@ -113,13 +113,17 @@ impl App {
                 }
             }
             CodeState::Polling(_) | CodeState::Waiting { .. } => {
-                ui.label(
-                    egui::RichText::new(screen.pending.display_code())
-                        .monospace()
-                        .size(42.)
-                        .color(phase::ORANGE),
-                );
-                ui.label("Choose Approve a device in Settings on your signed-in device.");
+                phase::well().show(ui, |ui| {
+                    ui.set_min_width(ui.available_width());
+                    ui.vertical_centered(|ui| {
+                        ui.label(
+                            egui::RichText::new(screen.pending.display_code())
+                                .font(phase::mono(37.))
+                                .color(phase::ORANGE),
+                        );
+                    });
+                });
+                ui.label("Open Devices on your signed-in device and enter this code.");
                 let remaining = screen
                     .pending
                     .deadline
@@ -157,114 +161,61 @@ impl App {
         }
     }
 
+    pub(super) fn review_device(&mut self, code: String) {
+        let scope = self.account_scope.clone();
+        self.job(move |local| {
+            let credentials = local.credentials()?;
+            ensure!(
+                scope == local.scope(&credentials),
+                "Account changed. Open the device code again."
+            );
+            let review = device_code::review(&credentials, &code)?;
+            Ok(Event::DeviceDialog(DeviceDialog::Approve {
+                review,
+                scope,
+                account: credentials.account,
+                server: credentials.url,
+            }))
+        });
+    }
+
     pub(super) fn show_approval_dialog(&mut self, ctx: &egui::Context) {
-        let mut lookup = None;
+        let Some(DeviceDialog::Approve {
+            review,
+            scope,
+            account,
+            server,
+        }) = &self.device_dialog
+        else {
+            return;
+        };
         let mut approval = None;
         let response = phase::modal("approve-device").show(ctx, |ui| {
             ui.set_max_width((ctx.screen_rect().width() - 50.).clamp(200., 440.));
             ui.heading("Approve a device");
-            if self.error.is_some() {
-                ui.colored_label(ui.visuals().error_fg_color, &self.note);
-            }
-            ui.add_enabled_ui(!self.busy, |ui| match self.device_dialog.as_mut() {
-                Some(DeviceDialog::EnterCode(input)) => {
-                    let field = ui.add(
-                        egui::TextEdit::singleline(input)
-                            .hint_text("8-digit code")
-                            .font(egui::TextStyle::Monospace)
-                            .char_limit(12)
-                            .desired_width(200.),
-                    );
-
-                    // Also works with touch or Steam Input when the approving device is a Deck.
-                    egui::Grid::new("device-digits").show(ui, |ui| {
-                        for label in [
-                            "1", "2", "3", "4", "5", "6", "7", "8", "9", "Clear", "0", "Delete",
-                        ] {
-                            if ui.add_sized([58., 38.], egui::Button::new(label)).clicked() {
-                                match label {
-                                    "Clear" => input.clear(),
-                                    "Delete" => {
-                                        input.pop();
-                                    }
-                                    _ if input.chars().filter(char::is_ascii_digit).count() < 8 => {
-                                        input.push_str(label)
-                                    }
-                                    _ => {}
-                                }
-                            }
-                            if matches!(label, "3" | "6" | "9" | "Delete") {
-                                ui.end_row();
-                            }
-                        }
-                    });
-                    let code = device_code::normalize(input);
-                    ui.horizontal(|ui| {
-                        let cancel = ui.add(phase::quiet("Cancel")).clicked();
-                        if ui
-                            .add_enabled(code.is_some(), phase::primary("Review device"))
-                            .clicked()
-                            || field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter))
-                        {
-                            lookup = code;
-                        }
-                        cancel
-                    })
-                    .inner
+            ui.strong(&review.device);
+            ui.label(format!("Sign in to {account} on {server}?"));
+            ui.horizontal(|ui| {
+                let cancel = ui.add(phase::quiet("Cancel")).clicked();
+                if ui.add(phase::primary("Approve")).clicked() {
+                    approval = Some((review.clone(), scope.clone()));
                 }
-                Some(DeviceDialog::Approve {
-                    review,
-                    scope,
-                    account,
-                    server,
-                }) => {
-                    ui.strong(&review.device);
-                    ui.label(format!("Sign in to {account} on {server}?"));
-                    ui.horizontal(|ui| {
-                        let cancel = ui.add(phase::quiet("Cancel")).clicked();
-                        if ui.add(phase::primary("Approve")).clicked() {
-                            approval = Some((review.clone(), scope.clone()));
-                        }
-                        cancel
-                    })
-                    .inner
-                }
-                _ => false,
+                cancel
             })
             .inner
         });
-        if !self.busy && (response.inner || response.should_close()) {
+        if response.inner || response.should_close() {
             self.device_dialog = None;
-        } else if let Some(code) = lookup {
-            let account = self.account.clone();
-            let server = self.url.clone();
-            self.job(move |l| {
-                let c = l.credentials()?;
-                ensure!(
-                    account == c.account && server == c.url,
-                    "Account changed. Open the device code again."
-                );
-                let review = device_code::review(&c, &code)?;
-                Ok(Event::DeviceDialog(DeviceDialog::Approve {
-                    review,
-                    scope: l.scope(&c),
-                    account,
-                    server,
-                }))
-            });
         } else if let Some((review, scope)) = approval {
             self.device_dialog = None;
-            self.job(move |l| {
-                let c = l.credentials()?;
+            self.job(move |local| {
+                let credentials = local.credentials()?;
                 ensure!(
-                    scope == l.scope(&c),
+                    scope == local.scope(&credentials),
                     "Account changed. Review the device again."
                 );
-                device_code::approve(&c, &review)?;
-                Ok(Event::Notice(format!(
-                    "Approved {}. Finish signing in on that device.",
-                    review.device
-                )))
+                device_code::approve(&credentials, &review)?;
+                Ok(Event::DeviceApproved(review.device))
             });
         }
     }
@@ -298,7 +249,7 @@ pub(crate) fn device_login_terminal(
 ) -> Result<()> {
     let pending = Pending::start(url, pairing, device)?;
     println!(
-        "Choose Approve a device in Settings on your signed-in device.\n{}",
+        "Open Devices on your signed-in device and enter this code.\n{}",
         pending.display_code()
     );
     let result = (|| {

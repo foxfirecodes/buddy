@@ -404,49 +404,61 @@ impl Review {
         }
         for (i, r) in self.rows.iter().enumerate() {
             ui.push_id(i, |ui| {
-                ui.horizontal(|ui| {
-                    let mut checked = r.checked;
-                    if ui
-                        .add_enabled(r.path.is_some(), egui::Checkbox::without_text(&mut checked))
-                        .on_hover_text(format!("Sync {}", r.name))
-                        .changed()
-                    {
-                        pick = Some((i, checked));
-                    }
-                    ui.vertical(|ui| {
-                        let mut row_label = r.name.clone();
-                        if r.settings {
-                            row_label.push_str(" · Settings");
-                        }
-                        if r.source.is_some()
-                            && !active_recipe(d, self.shared.as_deref())
-                                .is_some_and(|recipe| recipe.slots.contains_key(&r.name))
-                        {
-                            row_label.push_str(" · Suggested");
-                        }
-                        if ui
-                            .selectable_label(self.inspected == Some(i), row_label)
-                            .clicked()
-                        {
-                            self.inspected = Some(i);
-                        }
-                        if let Some(path) = r.path.as_ref() {
-                            ui.add(
-                                egui::Label::new(
-                                    RichText::new(path.display().to_string())
-                                        .monospace()
-                                        .size(12.)
-                                        .color(phase::MUTED),
+                let line = if self.inspected == Some(i) {
+                    phase::ORANGE
+                } else {
+                    phase::LINE
+                };
+                phase::well()
+                    .stroke(egui::Stroke::new(1_f32, line))
+                    .show(ui, |ui| {
+                        ui.set_min_width(ui.available_width());
+                        ui.horizontal(|ui| {
+                            let mut checked = r.checked;
+                            if ui
+                                .add_enabled(
+                                    r.path.is_some(),
+                                    egui::Checkbox::without_text(&mut checked),
                                 )
-                                .truncate(),
-                            )
-                            .on_hover_text(path.display().to_string());
-                        } else {
-                            ui.weak("Choose a location");
-                        }
+                                .on_hover_text(format!("Sync {}", r.name))
+                                .changed()
+                            {
+                                pick = Some((i, checked));
+                            }
+                            ui.vertical(|ui| {
+                                let mut row_label = r.name.clone();
+                                if r.settings {
+                                    row_label.push_str(" · Settings");
+                                }
+                                if r.source.is_some()
+                                    && !active_recipe(d, self.shared.as_deref())
+                                        .is_some_and(|recipe| recipe.slots.contains_key(&r.name))
+                                {
+                                    row_label.push_str(" · Suggested");
+                                }
+                                if ui
+                                    .selectable_label(self.inspected == Some(i), row_label)
+                                    .clicked()
+                                {
+                                    self.inspected = Some(i);
+                                }
+                                if let Some(path) = r.path.as_ref() {
+                                    ui.add(
+                                        egui::Label::new(
+                                            RichText::new(path.display().to_string())
+                                                .monospace()
+                                                .size(12.)
+                                                .color(phase::MUTED),
+                                        )
+                                        .truncate(),
+                                    )
+                                    .on_hover_text(path.display().to_string());
+                                } else {
+                                    ui.weak("Choose a location");
+                                }
+                            });
+                        });
                     });
-                });
-                ui.separator();
             });
         }
         if let Some((i, checked)) = pick {
@@ -520,7 +532,7 @@ impl Review {
                     let h = ui.spacing().interact_size.y;
                     egui::ScrollArea::vertical()
                         .id_salt(("review-files", i))
-                        .max_height(140.)
+                        .max_height(240.)
                         .show_rows(ui, h, p.files.len(), |ui, r| {
                             for f in &p.files[r] {
                                 phase::file_row(
@@ -749,6 +761,20 @@ impl Review {
         home: &Path,
     ) -> Option<Action> {
         self.inventory(ui, home, d);
+        phase::file_row(
+            ui,
+            |ui| {
+                ui.heading("Files to sync");
+            },
+            |ui| {
+                self.add_files_menu(ui, d);
+            },
+        );
+        if d.cloud_history {
+            ui.colored_label(phase::ORANGE, "Steam Cloud records found")
+                .on_hover_text("Disable overlapping Steam Cloud saves before syncing the same files with Buddy.");
+        }
+        ui.add_space(6.);
         if d.own.is_none() && !d.shared_options.is_empty() {
             let mut shared = self.shared.clone();
             egui::ComboBox::from_label("File recipe")
@@ -778,35 +804,6 @@ impl Review {
                 *self = Self::new(d, shared);
             }
         }
-        ui.horizontal_wrapped(|ui| {
-            ui.menu_button("Add files…", |ui| {
-                ui.label("Start in");
-                let unchanged_roots = d.roots.iter().filter(|(name,_)| !self.root_changes.contains_key(*name));
-                for (name, path) in unchanged_roots.chain(&self.root_changes) {
-                    let label = match name.as_str() {
-                        "install" => "Steam folder",
-                        "pfx" => "Proton prefix",
-                        "home" => "Home",
-                        "documents" => "Documents",
-                        "config" | "data" => continue,
-                        other => other,
-                    };
-                    ui.selectable_value(&mut self.browse_from, Some(path.clone()), label)
-                        .on_hover_text(path.display().to_string());
-                }
-                ui.separator();
-                for (kind, label) in [(Kind::Folder,"Choose folder…"), (Kind::File,"Choose file…")] {
-                    if ui.button(label).clicked(){
-                        ui.close();
-                        self.browse(kind, None, d);
-                    }
-                }
-            });
-            if d.cloud_history {
-                ui.label(RichText::new("Steam Cloud records found").color(phase::ORANGE))
-                    .on_hover_text("Disable overlapping Steam Cloud saves before syncing the same files with Buddy.");
-            }
-        });
         let mut remove = None;
         if let Some(recipe) = active_recipe(d, self.shared.as_deref()) {
             let mut roots = BTreeSet::new();
@@ -852,38 +849,105 @@ impl Review {
                 });
             }
         }
-        if ui.available_width() >= 660. {
-            ui.columns(2, |cols| {
-                phase::panel().show(&mut cols[0], |ui| {
-                    ui.set_min_width(ui.available_width());
-                    ui.label(RichText::new("Locations").size(19.).strong());
-                    ui.separator();
+        phase::split(ui, 5. / 12., |ui, locations| {
+            phase::panel().show(ui, |ui| {
+                ui.set_min_width(ui.available_width());
+                if locations {
+                    ui.heading("Locations");
                     self.rows(ui, d);
-                });
-                phase::panel().show(&mut cols[1], |ui| {
-                    ui.set_min_width(ui.available_width());
-                    ui.label(RichText::new("Included files").size(19.).strong());
+                    ui.add_space(4.);
+                    self.custom_roots(ui, d);
+                } else {
+                    ui.heading("Included files");
                     ui.separator();
                     remove = self.included(ui, d);
-                });
+                }
             });
-        } else {
-            phase::panel().show(ui, |ui| {
-                ui.set_min_width(ui.available_width());
-                ui.label(RichText::new("Locations").size(19.).strong());
-                ui.separator();
-                self.rows(ui, d);
-            });
-            phase::panel().show(ui, |ui| {
-                ui.set_min_width(ui.available_width());
-                ui.label(RichText::new("Included files").size(19.).strong());
-                ui.separator();
-                remove = self.included(ui, d);
-            });
-        }
+        });
         if let Some(slot) = remove {
             return Some(Action::RemoveSlot(slot));
         }
+        ui.add_space(8.);
+        let total: Vec<_> = self.rows.iter().filter(|r| r.checked).collect();
+        let done = total.iter().all(|r| r.preview().is_some());
+        let count = total
+            .iter()
+            .filter_map(|r| r.preview())
+            .map(|p| p.files.len())
+            .sum();
+        let size = total
+            .iter()
+            .filter_map(|r| r.preview())
+            .map(|p| p.bytes)
+            .sum();
+        let selected = self.selection(d, title);
+        let tip = selected.as_ref().err().cloned().unwrap_or_default();
+        let mut save = false;
+        phase::panel()
+            .inner_margin(egui::Margin::symmetric(16, 10))
+            .show(ui, |ui| {
+                ui.set_min_width(ui.available_width());
+                phase::file_row(
+                    ui,
+                    |ui| {
+                        if done {
+                            ui.label(
+                                RichText::new(format!(
+                                    "{} · {} selected",
+                                    file_count(count),
+                                    bytes(size)
+                                ))
+                                .monospace()
+                                .color(phase::MUTED),
+                            );
+                        }
+                    },
+                    |ui| {
+                        save = ui
+                            .add_enabled(selected.is_ok(), phase::primary("Save setup"))
+                            .on_disabled_hover_text(tip)
+                            .clicked();
+                    },
+                );
+            });
+        if save {
+            return selected.ok().map(Action::Save);
+        }
+        None
+    }
+    fn add_files_menu(&mut self, ui: &mut egui::Ui, d: &Detail) {
+        ui.menu_button("Add files…", |ui| {
+            ui.label("Start in");
+            let unchanged_roots = d
+                .roots
+                .iter()
+                .filter(|(name, _)| !self.root_changes.contains_key(*name));
+            for (name, path) in unchanged_roots.chain(&self.root_changes) {
+                let label = match name.as_str() {
+                    "install" => "Steam folder",
+                    "pfx" => "Proton prefix",
+                    "home" => "Home",
+                    "documents" => "Documents",
+                    "config" | "data" => continue,
+                    other => other,
+                };
+                ui.selectable_value(&mut self.browse_from, Some(path.clone()), label)
+                    .on_hover_text(path.display().to_string());
+            }
+            ui.separator();
+            for (kind, label) in [
+                (Kind::Folder, "Choose folder…"),
+                (Kind::File, "Choose file…"),
+            ] {
+                if ui.button(label).clicked() {
+                    ui.close();
+                    self.browse(kind, None, d);
+                }
+            }
+        });
+    }
+
+    fn custom_roots(&mut self, ui: &mut egui::Ui, d: &Detail) {
         ui.collapsing("Custom root directories", |ui| {
             for (k, v) in d
                 .named_roots
@@ -909,46 +973,12 @@ impl Review {
                 }
             }
         });
-        let total: Vec<_> = self.rows.iter().filter(|r| r.checked).collect();
-        let done = total.iter().all(|r| r.preview().is_some());
-        let count = total
-            .iter()
-            .filter_map(|r| r.preview())
-            .map(|p| p.files.len())
-            .sum();
-        let size = total
-            .iter()
-            .filter_map(|r| r.preview())
-            .map(|p| p.bytes)
-            .sum();
-        let selected = self.selection(d, title);
-        let tip = selected.as_ref().err().cloned().unwrap_or_default();
-        let save = ui
-            .horizontal_wrapped(|ui| {
-                let clicked = ui
-                    .add_enabled(selected.is_ok(), phase::primary("Save setup"))
-                    .on_disabled_hover_text(tip)
-                    .clicked();
-                if done {
-                    ui.label(
-                        RichText::new(format!("{} · {}", file_count(count), bytes(size)))
-                            .monospace()
-                            .color(phase::MUTED),
-                    );
-                }
-                clicked
-            })
-            .inner;
-        if save {
-            return selected.ok().map(Action::Save);
-        }
-        None
     }
 }
-fn file_count(n: usize) -> String {
+pub(super) fn file_count(n: usize) -> String {
     format!("{n} {}", if n == 1 { "file" } else { "files" })
 }
-fn bytes(n: u64) -> String {
+pub(super) fn bytes(n: u64) -> String {
     if n < 1024 {
         format!("{n} B")
     } else if n < 1 << 20 {

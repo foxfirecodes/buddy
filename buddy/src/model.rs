@@ -539,6 +539,13 @@ pub struct GameInfo {
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     pub retired_slots: BTreeSet<String>,
 }
+#[derive(Serialize, Deserialize)]
+pub struct GameListing {
+    #[serde(flatten)]
+    pub info: GameInfo,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub current_save: Option<Backup>,
+}
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(tag = "action", rename_all = "snake_case")]
 pub enum Action {

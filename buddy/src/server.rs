@@ -667,23 +667,41 @@ fn apply(tx: &Transaction, u: &User, a: Action) -> Result<Value> {
     match a {
         Action::Games | Action::Catalog => {
             let catalog = matches!(a, Action::Catalog);
-            let mut stmt=tx.prepare("SELECT recipe,revision,shared FROM games WHERE (account=? AND ?=0) OR (shared AND ?=1) ORDER BY game,account")?;
-            let rows = stmt.query_map(params![u.account, catalog, catalog], |r| {
-                Ok((r.get::<_, String>(0)?, r.get(1)?, r.get(2)?))
+            let mut stmt = tx.prepare(
+                "SELECT g.recipe,g.revision,g.shared,v.id,v.origin,v.created,v.pin
+                 FROM games g LEFT JOIN versions v
+                   ON ?2=0 AND v.id=g.head AND v.account=g.account AND v.game=g.game
+                 WHERE (g.account=?1 AND ?2=0) OR (g.shared AND ?2=1) ORDER BY g.game,g.account",
+            )?;
+            let rows = stmt.query_map(params![u.account, catalog], |r| {
+                let current_save = match r.get(3)? {
+                    Some(id) => Some(Backup {
+                        id,
+                        origin: r.get(4)?,
+                        time: r.get(5)?,
+                        reason: r.get(6)?,
+                        head: true,
+                    }),
+                    None => None,
+                };
+                Ok((r.get::<_, String>(0)?, r.get(1)?, r.get(2)?, current_save))
             })?;
             let mut list = vec![];
             for row in rows {
-                let (s, revision, shared) = row?;
+                let (s, revision, shared, current_save) = row?;
                 let recipe: Recipe = serde_json::from_str(&s)?;
-                list.push(GameInfo {
-                    retired_slots: if catalog {
-                        Default::default()
-                    } else {
-                        retired_slots(tx, u, &recipe.game)?.into_keys().collect()
+                list.push(GameListing {
+                    info: GameInfo {
+                        retired_slots: if catalog {
+                            Default::default()
+                        } else {
+                            retired_slots(tx, u, &recipe.game)?.into_keys().collect()
+                        },
+                        recipe,
+                        revision,
+                        shared,
                     },
-                    recipe,
-                    revision,
-                    shared,
+                    current_save,
                 });
             }
             Ok(json!(list))

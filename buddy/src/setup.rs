@@ -888,6 +888,8 @@ pub struct Row {
     pub mine: bool,
     pub shared: bool,
     pub device: DeviceState,
+    pub locations: usize,
+    pub current_save: Option<Backup>,
 }
 pub fn games(local: &Local) -> Result<Vec<Row>> {
     let c = local.credentials()?;
@@ -903,6 +905,8 @@ pub fn games(local: &Local) -> Result<Vec<Row>> {
                 mine: false,
                 shared: false,
                 device: DeviceState::New,
+                locations: 0,
+                current_save: None,
             },
         );
     }
@@ -916,17 +920,20 @@ pub fn games(local: &Local) -> Result<Vec<Row>> {
             mine: false,
             shared: false,
             device,
+            locations: 0,
+            current_save: None,
         });
         r.device = device;
         r.mine = cached;
+        r.locations = s.bindings.len();
     }
     for (action, mine) in [(Action::Games, true), (Action::Catalog, false)] {
-        let list = match api.rpc::<Vec<GameInfo>>(action) {
+        let list = match api.rpc::<Vec<GameListing>>(action) {
             Ok(list) => list,
             Err(e) if crate::local::unreachable(&e) => break,
             Err(e) => return Err(e),
         };
-        for info in list {
+        for GameListing { info, current_save } in list {
             let recipe = info.recipe;
             let r = rows.entry(recipe.game.clone()).or_insert(Row {
                 id: recipe.game,
@@ -935,9 +942,12 @@ pub fn games(local: &Local) -> Result<Vec<Row>> {
                 mine: false,
                 device: DeviceState::New,
                 shared: false,
+                locations: 0,
+                current_save: None,
             });
             if mine {
                 r.mine = true;
+                r.current_save = current_save;
             } else {
                 r.shared = true;
             }

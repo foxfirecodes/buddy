@@ -459,43 +459,33 @@ impl Host {
 }
 pub fn gui(local: Local) -> Result<()> {
     let mut host = Host::new(local)?;
-    let mut first = true;
-    eframe::run_simple_native(
-        "Host a Buddy server",
-        ui::native([650., 560.]),
-        move |ctx, _| {
-            if first {
-                ui::style(ctx);
-                first = false;
-            }
-            host.poll();
-            egui::TopBottomPanel::top("host-brand")
-                .frame(
-                    egui::Frame::new()
-                        .fill(phase::PANEL)
-                        .inner_margin(egui::Margin::symmetric(17, 10)),
-                )
-                .show(ctx, |ui| {
-                    ui.horizontal(|ui| {
-                        phase::brand(ui);
-                        let (rect, _) = ui.allocate_exact_size(
-                            egui::vec2(ui.available_width().min(170.), 18.),
-                            egui::Sense::hover(),
-                        );
-                        phase::traces(ui.painter(), rect, Some(1.));
-                    })
-                });
-            egui::CentralPanel::default()
-                .frame(egui::Frame::new().fill(phase::INK).inner_margin(20))
-                .show(ctx, |ui| {
-                    egui::ScrollArea::vertical().show(ui, |ui| host.window(ui));
-                });
-            if host.handle.is_some() {
-                ctx.request_repaint_after(Duration::from_millis(150));
-            }
-        },
-    )
-    .map_err(|e| anyhow::anyhow!(e.to_string()))
+    ui::run_window("Host a Buddy server", [650., 560.], move |ctx| {
+        host.poll();
+        egui::TopBottomPanel::top("host-brand")
+            .frame(
+                egui::Frame::new()
+                    .fill(phase::PANEL)
+                    .inner_margin(egui::Margin::symmetric(17, 10)),
+            )
+            .show(ctx, |ui| {
+                ui.horizontal(|ui| {
+                    phase::brand(ui);
+                    let (rect, _) = ui.allocate_exact_size(
+                        egui::vec2(ui.available_width().min(170.), 18.),
+                        egui::Sense::hover(),
+                    );
+                    phase::traces(ui.painter(), rect, Some(1.));
+                })
+            });
+        egui::CentralPanel::default()
+            .frame(egui::Frame::new().fill(phase::INK).inner_margin(20))
+            .show(ctx, |ui| {
+                egui::ScrollArea::vertical().show(ui, |ui| host.window(ui));
+            });
+        if host.handle.is_some() {
+            ctx.request_repaint_after(Duration::from_millis(150));
+        }
+    })
 }
 
 #[cfg(test)]

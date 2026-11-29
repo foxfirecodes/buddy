@@ -77,13 +77,13 @@ impl Artwork {
 
     pub(super) fn paint(&mut self, ui: &egui::Ui, rect: Rect, game: &str) {
         let painter = ui.painter().with_clip_rect(rect.intersect(ui.clip_rect()));
-        if let Some(texture) = self.texture(ui.ctx(), game) {
-            let size = texture.size_vec2();
-            let scale = (rect.width() / size.x).max(rect.height() / size.y);
-            let visible = rect.size() / (size * scale);
-            let uv = Rect::from_center_size(pos2(0.5, 0.5), visible);
-            painter.image(texture.id(), rect, uv, egui::Color32::WHITE);
-        } else {
+        if !self.paint_cover(
+            ui,
+            rect,
+            game,
+            egui::CornerRadius::ZERO,
+            egui::Color32::WHITE,
+        ) {
             crate::phase::disk(&painter, rect, game);
         }
         // Scrim keeps both lines readable over bright or high-contrast Steam art.
@@ -99,6 +99,29 @@ impl Artwork {
         mesh.add_triangle(0, 1, 2);
         mesh.add_triangle(0, 2, 3);
         painter.add(mesh);
+    }
+
+    pub(super) fn paint_cover(
+        &mut self,
+        ui: &egui::Ui,
+        rect: Rect,
+        game: &str,
+        corners: egui::CornerRadius,
+        tint: egui::Color32,
+    ) -> bool {
+        let Some(texture) = self.texture(ui.ctx(), game) else {
+            return false;
+        };
+        let size = texture.size_vec2();
+        let scale = (rect.width() / size.x).max(rect.height() / size.y);
+        let visible = rect.size() / (size * scale);
+        let uv = Rect::from_center_size(pos2(0.5, 0.5), visible);
+        egui::Image::new(texture)
+            .uv(uv)
+            .corner_radius(corners)
+            .tint(tint)
+            .paint_at(ui, rect);
+        true
     }
 }
 

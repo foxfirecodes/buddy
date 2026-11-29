@@ -1,5 +1,5 @@
 use crate::{model::when, phase, session::Interface};
-use anyhow::{Context, Result, anyhow, ensure};
+use anyhow::{Context, Result, ensure};
 use eframe::egui::{self, Button, Color32, Frame, Key, Modifiers, RichText, Stroke, Ui};
 use serde::{Deserialize, Serialize};
 use std::{
@@ -318,10 +318,7 @@ pub fn decision_window() -> Result<i32> {
     let result = Arc::new(AtomicUsize::new(DISMISSED));
     let choice = result.clone();
     let mut initial = true;
-    eframe::run_simple_native(&title, super::native(size), move |ctx, _| {
-        if initial {
-            phase::style(ctx);
-        }
+    super::run_window(&title, size, move |ctx| {
         egui::CentralPanel::default()
             .frame(window_frame())
             .show(ctx, |ui| {
@@ -375,8 +372,7 @@ pub fn decision_window() -> Result<i32> {
             }
         });
         initial = false;
-    })
-    .map_err(|e| anyhow!(e.to_string()))?;
+    })?;
     Ok(result.load(Ordering::Relaxed) as i32)
 }
 
@@ -436,12 +432,7 @@ pub fn progress_window() -> Result<()> {
     });
     let mut game = String::new();
     let mut status = Activity::Stage("Checking game files…".into());
-    let mut initial = true;
-    eframe::run_simple_native("Buddy sync", super::native([465., 285.]), move |ctx, _| {
-        if initial {
-            phase::style(ctx);
-            initial = false;
-        }
+    super::run_window("Buddy sync", [465., 285.], move |ctx| {
         for (title, update) in rx.try_iter() {
             game = title;
             status = update;
@@ -469,7 +460,6 @@ pub fn progress_window() -> Result<()> {
             });
         ctx.request_repaint_after(Duration::from_millis(120));
     })
-    .map_err(|e| anyhow!(e.to_string()))
 }
 
 // The pipe ties the indicator to this process even when Steam terminates the wrapper.

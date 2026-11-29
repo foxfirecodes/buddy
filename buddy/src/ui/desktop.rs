@@ -19,8 +19,6 @@ pub(super) enum ReleaseAction {
 
 pub(super) enum DeviceDialog {
     Trust(ReleaseAction, distribution::UntrustedReleaseKey),
-    Command(String),
-    EnterCode(String),
     Approve {
         review: crate::device_code::Review,
         scope: String,
@@ -171,18 +169,16 @@ impl App {
         });
     }
 
-    fn release_action(
+    pub(super) fn release_action(
         &mut self,
         action: ReleaseAction,
         reviewed: Option<distribution::UntrustedReleaseKey>,
     ) {
-        let account = self.account.clone();
-        let server = self.url.clone();
+        let scope = self.account_scope.clone();
         self.job(move |local| {
             let credentials = local.credentials()?;
             ensure!(
-                account == credentials.account
-                    && crate::local::canonical_url(&server)? == credentials.url,
+                scope == local.scope(&credentials),
                 "account changed; reopen Buddy to continue"
             );
             let pin = reviewed
@@ -192,7 +188,7 @@ impl App {
             let outcome = match action {
                 ReleaseAction::Pair(platform) => {
                     distribution::install_command(&local, &credentials, platform, pin)
-                        .map(|command| Event::DeviceDialog(DeviceDialog::Command(command)))
+                        .map(Event::PairCommand)
                 }
                 ReleaseAction::Update => update::run(&local, &credentials, pin, || {
                     Ok(choose(
@@ -217,34 +213,15 @@ impl App {
         });
     }
 
-    pub(super) fn device_menu(&mut self, ui: &mut egui::Ui) {
+    pub(super) fn settings_menu(&mut self, ui: &mut egui::Ui) {
         ui.add_enabled_ui(!self.busy, |ui| {
-            if self.signed {
-                if ui.button("Approve a device…").clicked() {
-                    ui.close();
-                    self.error = None;
-                    self.device_dialog = Some(DeviceDialog::EnterCode(String::new()));
-                }
-                ui.menu_button("Pair a device", |ui| {
-                    for (label, platform) in [
-                        ("Linux / Steam Deck", "linux-x86_64"),
-                        ("Windows", "windows-x86_64"),
-                    ] {
-                        if ui.button(label).clicked() {
-                            ui.close();
-                            self.release_action(ReleaseAction::Pair(platform), None);
-                        }
-                    }
-                });
-                ui.separator();
-            }
             let signed = self.signed;
             let this_device = |ui: &mut egui::Ui| {
                 if ui.button("Add Buddy to Steam…").clicked() {
                     ui.close();
                     self.steam_action(None, Some(true));
                 }
-                if self.signed {
+                if signed {
                     if ui.button("Update from server…").clicked() {
                         ui.close();
                         self.release_action(ReleaseAction::Update, None);
@@ -260,7 +237,52 @@ impl App {
             } else {
                 ui.scope(this_device);
             }
+            if !signed {
+                return;
+            }
+            ui.menu_button("Path suggestions", |ui| {
+                if ui.button("Download from Ludusavi").clicked() {
+                    ui.close();
+                    self.job(|l| Ok(Event::Catalog(crate::manifest::download(&l)?)));
+                }
+                if ui.button("Import local YAML…").clicked() {
+                    ui.close();
+                    if let Some(path) = rfd::FileDialog::new()
+                        .add_filter("Ludusavi manifest", &["yaml", "yml"])
+                        .pick_file()
+                    {
+                        self.job(move |l| {
+                            Ok(Event::Catalog(format!(
+                                "Indexed {} games.",
+                                crate::manifest::import(&l, &path)?
+                            )))
+                        });
+                    }
+                }
+            });
+            if !self.selected.is_empty() && ui.button("Refresh game").clicked() {
+                ui.close();
+                self.artwork = super::artwork::Artwork::new();
+                self.load();
+            }
+            ui.separator();
+            if ui.button("Switch account").clicked() {
+                ui.close();
+                self.change_account();
+            }
         });
+    }
+
+    pub(super) fn change_account(&mut self) {
+        self.signed = false;
+        self.account_scope.clear();
+        self.devices = None;
+        self.device_dialog = None;
+        self.leave_game();
+        self.games.clear();
+        self.switch_account();
+        self.filter.clear();
+        self.library_filter = super::LibraryFilter::All;
     }
 
     pub(super) fn show_device_dialog(&mut self, ctx: &egui::Context) {
@@ -284,66 +306,31 @@ impl App {
             }
             return;
         }
-        if matches!(
-            self.device_dialog,
-            Some(DeviceDialog::EnterCode(_) | DeviceDialog::Approve { .. })
-        ) {
+        if matches!(self.device_dialog, Some(DeviceDialog::Approve { .. })) {
             self.show_approval_dialog(ctx);
             return;
         }
-        let Some(dialog) = &mut self.device_dialog else {
+        let Some(DeviceDialog::Trust(action, key)) = &self.device_dialog else {
             return;
         };
         let mut retry = None;
         let response = phase::modal("device-release").show(ctx, |ui| {
             ui.set_max_width((ctx.screen_rect().width() - 60.).clamp(160., 520.));
-            match dialog {
-                DeviceDialog::Trust(action, key) => {
-                    ui.heading("Compare release key");
-                    ui.label(&key.server);
-                    ui.label("Compare this code with buddy server status on your host.");
-                    ui.label(egui::RichText::new(&key.code).monospace().size(23.0));
-                    ui.collapsing("Full public key", |ui| {
-                        ui.add(
-                            egui::Label::new(egui::RichText::new(&key.signer).monospace()).wrap(),
-                        );
-                    });
-                    ui.horizontal(|ui| {
-                        let cancel = ui.add(phase::quiet("Cancel")).clicked();
-                        if ui.add(phase::primary("Codes match · Trust")).clicked() {
-                            retry = Some((*action, key.clone()));
-                        }
-                        cancel || retry.is_some()
-                    })
-                    .inner
+            ui.heading("Compare release key");
+            ui.label(&key.server);
+            ui.label("Compare this code with buddy server status on your host.");
+            ui.label(egui::RichText::new(&key.code).monospace().size(23.0));
+            ui.collapsing("Full public key", |ui| {
+                ui.add(egui::Label::new(egui::RichText::new(&key.signer).monospace()).wrap());
+            });
+            ui.horizontal(|ui| {
+                let cancel = ui.add(phase::quiet("Cancel")).clicked();
+                if ui.add(phase::primary("Codes match · Trust")).clicked() {
+                    retry = Some((*action, key.clone()));
                 }
-                DeviceDialog::EnterCode(_) | DeviceDialog::Approve { .. } => unreachable!(),
-                DeviceDialog::Command(command) => {
-                    ui.heading("Pair a device");
-                    ui.label("Run this one-time command on your new device.");
-                    egui::ScrollArea::vertical()
-                        .max_height(130.)
-                        .show(ui, |ui| {
-                            ui.add(
-                                egui::TextEdit::multiline(&mut command.as_str())
-                                    .font(egui::TextStyle::Monospace)
-                                    .desired_width(f32::INFINITY),
-                            );
-                        });
-                    ui.horizontal(|ui| {
-                        let close = ui.add(phase::quiet("Close")).clicked();
-                        if ui.add(phase::primary("Copy command")).clicked() {
-                            ctx.copy_text(command.clone());
-                            self.note = "Install command copied".into();
-                            self.error = None;
-                            true
-                        } else {
-                            close
-                        }
-                    })
-                    .inner
-                }
-            }
+                cancel || retry.is_some()
+            })
+            .inner
         });
         if response.inner || response.should_close() {
             self.device_dialog = None;

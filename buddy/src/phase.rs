@@ -1,63 +1,123 @@
 //! Phase colors and marks shared by the native client and its secondary windows.
 use eframe::egui::{
-    self, Color32, FontId, Id, Painter, Pos2, Rect, RichText, Shape, Stroke, Ui, pos2, vec2,
+    self, Color32, FontFamily, FontId, Id, Painter, Pos2, Rect, RichText, Sense, Shape, Stroke, Ui,
+    pos2, vec2,
 };
 
-pub const INK: Color32 = Color32::from_rgb(0x10, 0x10, 0x11);
-pub const PANEL: Color32 = Color32::from_rgb(0x19, 0x19, 0x1a);
-pub const LINE: Color32 = Color32::from_rgb(0x34, 0x34, 0x36);
-pub const TEXT: Color32 = Color32::from_rgb(0xf2, 0xee, 0xe7);
-pub const MUTED: Color32 = Color32::from_rgb(0xaa, 0xa8, 0xa5);
-pub const ORANGE: Color32 = Color32::from_rgb(0xff, 0x68, 0x1e);
-pub const ACCENT_INK: Color32 = Color32::from_rgb(0x17, 0x10, 0x0c);
+use std::sync::Arc;
+
+pub const INK: Color32 = Color32::from_rgb(19, 19, 21);
+pub const INSET: Color32 = Color32::from_rgb(14, 14, 16);
+pub const PANEL: Color32 = Color32::from_rgb(27, 27, 29);
+pub const CONTROL: Color32 = Color32::from_rgb(42, 42, 44);
+pub const LINE: Color32 = Color32::from_rgb(53, 52, 55);
+pub const TEXT: Color32 = Color32::from_rgb(228, 226, 228);
+pub const MUTED: Color32 = Color32::from_rgb(200, 198, 200);
+pub const ORANGE: Color32 = Color32::from_rgb(242, 101, 34);
+pub const ACCENT_INK: Color32 = INK;
+
+fn family(name: &'static str) -> FontFamily {
+    FontFamily::Name(name.into())
+}
+
+fn install_fonts(ctx: &egui::Context) {
+    let mut fonts = egui::FontDefinitions::default();
+    for (name, bytes, fallback) in [
+        (
+            "Schibsted Grotesk",
+            include_bytes!("../assets/fonts/SchibstedGrotesk-Bold.ttf").as_slice(),
+            FontFamily::Proportional,
+        ),
+        (
+            "Recursive",
+            include_bytes!("../assets/fonts/Recursive-Regular.ttf").as_slice(),
+            FontFamily::Proportional,
+        ),
+        (
+            "Source Code Pro",
+            include_bytes!("../assets/fonts/SourceCodePro-Regular.ttf").as_slice(),
+            FontFamily::Monospace,
+        ),
+        (
+            "Material Symbols",
+            include_bytes!("../assets/fonts/MaterialSymbolsOutlined.ttf").as_slice(),
+            FontFamily::Proportional,
+        ),
+    ] {
+        fonts
+            .font_data
+            .insert(name.into(), Arc::new(egui::FontData::from_static(bytes)));
+        let mut stack = vec![name.to_owned()];
+        stack.extend(fonts.families[&fallback].iter().cloned());
+        if matches!(name, "Recursive" | "Source Code Pro") {
+            fonts.families.insert(fallback, stack);
+        } else {
+            fonts.families.insert(family(name), stack);
+        }
+    }
+    ctx.set_fonts(fonts);
+}
+
+pub fn heading(size: f32) -> FontId {
+    FontId::new(size, family("Schibsted Grotesk"))
+}
+
+pub fn body(size: f32) -> FontId {
+    FontId::proportional(size)
+}
+
+pub fn mono(size: f32) -> FontId {
+    FontId::monospace(size)
+}
+
+pub fn icon(size: f32) -> FontId {
+    FontId::new(size, family("Material Symbols"))
+}
 
 pub fn style(ctx: &egui::Context) {
+    install_fonts(ctx);
     ctx.set_theme(egui::Theme::Dark);
     ctx.style_mut_of(egui::Theme::Dark, |s| {
         use egui::TextStyle::*;
-        s.text_styles.insert(Body, FontId::proportional(16.));
-        s.text_styles.insert(Button, FontId::proportional(15.));
-        s.text_styles.insert(Heading, FontId::proportional(29.));
-        s.text_styles.insert(Monospace, FontId::monospace(14.));
-        s.spacing.button_padding = vec2(12., 6.);
-        s.spacing.item_spacing = vec2(8., 8.);
+        s.text_styles.insert(Body, body(14.));
+        s.text_styles.insert(Button, body(13.));
+        s.text_styles.insert(Heading, heading(21.));
+        s.text_styles.insert(Monospace, mono(13.));
         s.spacing.interact_size.y = 32.;
+        s.spacing.button_padding = vec2(10., 4.);
+        s.spacing.item_spacing = vec2(8., 8.);
         let v = &mut s.visuals;
         v.panel_fill = INK;
         v.window_fill = PANEL;
         v.window_stroke = Stroke::new(1_f32, LINE);
-        v.faint_bg_color = PANEL;
-        v.extreme_bg_color = Color32::from_rgb(0x14, 0x14, 0x15);
-        v.text_edit_bg_color = Some(v.extreme_bg_color);
-        v.code_bg_color = v.extreme_bg_color;
+        v.faint_bg_color = INSET;
+        v.extreme_bg_color = INSET;
+        v.text_edit_bg_color = Some(INSET);
+        v.code_bg_color = INSET;
+        v.override_text_color = Some(TEXT);
         v.weak_text_color = Some(MUTED);
         v.hyperlink_color = ORANGE;
         v.warn_fg_color = ORANGE;
-        v.error_fg_color = Color32::from_rgb(0xff, 0x98, 0x79);
-        v.selection.bg_fill = Color32::from_rgb(0x52, 0x30, 0x22);
-        v.selection.stroke = Stroke::new(1.5_f32, ORANGE);
-        v.text_cursor.stroke = Stroke::new(2_f32, ORANGE);
-        v.window_corner_radius = 7.into();
+        v.error_fg_color = Color32::from_rgb(255, 180, 171);
+        v.selection.bg_fill = Color32::from_rgb(82, 48, 34);
+        v.selection.stroke = Stroke::new(1_f32, ORANGE);
+        v.text_cursor.stroke = Stroke::new(1.5_f32, ORANGE);
+        v.window_corner_radius = 8.into();
         v.menu_corner_radius = 5.into();
-        let control = Color32::from_rgb(0x25, 0x25, 0x27);
-        let hover = Color32::from_rgb(0x32, 0x2b, 0x27);
         let widgets = &mut v.widgets;
         for (state, fill, border) in [
             (&mut widgets.noninteractive, PANEL, LINE),
-            (&mut widgets.inactive, control, LINE),
-            (
-                &mut widgets.hovered,
-                hover,
-                Color32::from_rgb(0xa8, 0x72, 0x57),
-            ),
-            (&mut widgets.active, hover, ORANGE),
-            (&mut widgets.open, hover, ORANGE),
+            (&mut widgets.inactive, CONTROL, LINE),
+            (&mut widgets.hovered, LINE, ORANGE),
+            (&mut widgets.active, LINE, ORANGE),
+            (&mut widgets.open, CONTROL, ORANGE),
         ] {
             state.bg_fill = fill;
             state.weak_bg_fill = fill;
             state.bg_stroke = Stroke::new(1_f32, border);
-            state.fg_stroke = Stroke::new(1.5_f32, TEXT);
-            state.corner_radius = 5.into();
+            state.fg_stroke = Stroke::new(1_f32, TEXT);
+            state.corner_radius = 4.into();
+            state.expansion = 0.;
         }
     });
 }
@@ -67,52 +127,34 @@ pub fn app_icon() -> egui::IconData {
         .expect("embedded Phase icon")
 }
 
-fn wordmark_source() -> &'static image::RgbaImage {
-    static SOURCE: std::sync::OnceLock<image::RgbaImage> = std::sync::OnceLock::new();
-    SOURCE.get_or_init(|| {
-        let mut source = image::load_from_memory(include_bytes!("../assets/phase-brand.png"))
-            .expect("embedded Phase wordmark")
-            .into_rgba8();
-        // The resize filter expects premultiplied color at transparent edges.
-        for pixel in source.pixels_mut() {
-            let [r, g, b, a] = pixel.0;
-            pixel.0 = Color32::from_rgba_unmultiplied(r, g, b, a).to_array();
-        }
-        source
-    })
+pub fn brand_mark(ui: &mut Ui) {
+    let (rect, _) = ui.allocate_exact_size(vec2(28., 28.), Sense::hover());
+    let p = ui.painter();
+    let at = |x, y| rect.min + vec2(x, y);
+    p.rect_filled(rect.shrink(2.), 3, ORANGE);
+    p.rect_filled(Rect::from_min_max(at(7., 2.), at(19., 11.)), 0, INK);
+    p.rect_filled(Rect::from_min_max(at(14., 4.), at(17., 9.)), 0, ORANGE);
+    p.rect_filled(Rect::from_min_max(at(6., 15.), at(22., 24.)), 1, INK);
+    for (y, x) in [(18., 20.), (21., 17.)] {
+        p.line_segment([at(8., y), at(x, y)], Stroke::new(1.5_f32, ORANGE));
+    }
 }
 
 pub fn brand(ui: &mut Ui) {
-    let source = wordmark_source();
-    let native = vec2(source.width() as f32, source.height() as f32);
-    let size = native * (33. / native.y);
-    let pixels = (size * ui.pixels_per_point())
-        .round()
-        .clamp(vec2(1., 1.), native);
-    let key = Id::new("phase-brand");
-    let cached = ui.data(|data| data.get_temp::<egui::TextureHandle>(key));
-    let texture = cached
-        .filter(|t| t.size_vec2() == pixels)
-        .unwrap_or_else(|| {
-            let (w, h) = (pixels.x as u32, pixels.y as u32);
-            let scaled =
-                image::imageops::resize(source, w, h, image::imageops::FilterType::Lanczos3);
-            let image =
-                egui::ColorImage::from_rgba_premultiplied([w as usize, h as usize], &scaled);
-            let filter = if pixels == native {
-                egui::TextureOptions::LINEAR
-            } else {
-                egui::TextureOptions::NEAREST
-            };
-            let texture = ui.ctx().load_texture("Phase wordmark", image, filter);
-            ui.data_mut(|data| data.insert_temp(key, texture.clone()));
-            texture
-        });
-    ui.add(egui::Image::new((texture.id(), size)).alt_text("Buddy"));
+    ui.horizontal(|ui| {
+        brand_mark(ui);
+        ui.label(RichText::new("Buddy").font(heading(20.)));
+    });
 }
 
 pub fn primary(label: &str) -> egui::Button<'static> {
     egui::Button::new(RichText::new(label).strong().color(ACCENT_INK)).fill(ORANGE)
+}
+
+pub fn full_primary(ui: &mut Ui, label: &str, enabled: bool) -> egui::Response {
+    let size = vec2(ui.available_width(), 40.);
+    ui.add_enabled_ui(enabled, |ui| ui.add_sized(size, primary(label)))
+        .inner
 }
 
 /// Secondary navigation and dismissals keep their full hit area and focus outline.
@@ -158,8 +200,56 @@ pub fn panel() -> egui::Frame {
     egui::Frame::new()
         .fill(PANEL)
         .stroke(Stroke::new(1_f32, LINE))
-        .corner_radius(7)
-        .inner_margin(14)
+        .corner_radius(8)
+        .inner_margin(20)
+}
+
+pub fn well() -> egui::Frame {
+    panel().fill(INSET).corner_radius(4).inner_margin(10)
+}
+
+pub fn input(text: &mut dyn egui::TextBuffer) -> egui::TextEdit<'_> {
+    egui::TextEdit::singleline(text)
+        .desired_width(f32::INFINITY)
+        .min_size(vec2(0., 38.))
+        .margin(egui::Margin::symmetric(10, 6))
+        .vertical_align(egui::Align::Center)
+}
+
+pub fn tab(label: &str, active: bool) -> egui::Button<'static> {
+    if active {
+        primary(label).selected(true)
+    } else {
+        quiet(label)
+    }
+}
+
+/// Lay out related panels side by side when both have room for their controls.
+pub fn split(ui: &mut Ui, left_share: f32, mut column: impl FnMut(&mut Ui, bool)) {
+    if ui.available_width() < 660. {
+        column(ui, true);
+        ui.add_space(8.);
+        column(ui, false);
+        return;
+    }
+    let height = ui.clip_rect().height();
+    ui.horizontal_top(|ui| {
+        let gap = 16.;
+        let total = ui.available_width() - gap;
+        let left = (total * left_share).round();
+        ui.spacing_mut().item_spacing.x = gap;
+        for (width, first) in [(left, true), (total - left, false)] {
+            ui.allocate_ui_with_layout(
+                vec2(width, height),
+                egui::Layout::top_down(egui::Align::Min),
+                |ui| {
+                    ui.set_width(width);
+                    ui.spacing_mut().item_spacing.x = 8.;
+                    column(ui, first);
+                },
+            );
+        }
+    });
 }
 
 /// An empty track is useful during phases that have no measurable byte total.

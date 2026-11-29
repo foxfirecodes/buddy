@@ -160,6 +160,50 @@ impl App {
         true
     }
 
+    pub(super) fn show_sign_in_bar(&mut self, ctx: &egui::Context) {
+        egui::TopBottomPanel::top("sign-in-top")
+            .frame(
+                egui::Frame::new()
+                    .fill(phase::INK)
+                    .inner_margin(egui::Margin::same(24)),
+            )
+            .show(ctx, |ui| {
+                phase::file_row(ui, phase::brand, |ui| {
+                    ui.menu_button("Settings", |ui| self.settings_menu(ui));
+                });
+            });
+    }
+
+    pub(super) fn show_sign_in(&mut self, ctx: &egui::Context) {
+        let bounds = egui::CentralPanel::default()
+            .frame(egui::Frame::new().fill(phase::INK))
+            .show(ctx, |ui| ui.max_rect().shrink2(egui::vec2(16., 12.)))
+            .inner;
+        let width = bounds.width().clamp(160., 448.);
+        egui::Area::new(egui::Id::new("sign-in-card"))
+            .movable(false)
+            .pivot(egui::Align2::CENTER_CENTER)
+            .current_pos(bounds.center())
+            .constrain_to(bounds)
+            .default_width(width)
+            .show(ctx, |ui| {
+                ui.set_width(width);
+                ui.set_max_height(bounds.height());
+                egui::ScrollArea::vertical()
+                    .auto_shrink([false, true])
+                    .max_height(bounds.height())
+                    .show(ui, |ui| {
+                        phase::panel().inner_margin(24).show(ui, |ui| {
+                            ui.set_width(ui.available_width());
+                            let (trace, _) =
+                                ui.allocate_exact_size(egui::vec2(130., 20.), egui::Sense::hover());
+                            phase::traces(ui.painter(), trace, Some(1.));
+                            ui.add_enabled_ui(!self.busy, |ui| self.login(ui));
+                        });
+                    });
+            });
+    }
+
     pub(super) fn login(&mut self, ui: &mut egui::Ui) {
         ui.set_width(ui.available_width());
         match self.join_step {
@@ -261,41 +305,78 @@ impl App {
     fn account_form(&mut self, ui: &mut egui::Ui, private_only: bool) {
         let method = self.sign_in_method;
         let register = method == SignInMethod::Invite;
-        if method == SignInMethod::DeviceCode {
-            if ui.add(phase::quiet("Change server")).clicked() {
-                self.password.clear();
-                self.invite.clear();
-                self.note.clear();
-                self.pairing = None;
-                self.join_step = JoinStep::Server;
-                return;
-            }
-        } else if ui.add(phase::quiet("Back")).clicked() {
+        let mut change_server = false;
+        phase::file_row(
+            ui,
+            |ui| {
+                phase_heading(
+                    ui,
+                    if register {
+                        "Create account"
+                    } else {
+                        "Sign in"
+                    },
+                );
+            },
+            |ui| {
+                change_server = ui.add(phase::quiet("Change server")).clicked();
+            },
+        );
+        if change_server {
             self.password.clear();
             self.invite.clear();
             self.note.clear();
             self.error = None;
+            self.pairing = None;
             self.sign_in_method = SignInMethod::DeviceCode;
+            self.join_step = JoinStep::Server;
             return;
         }
-        phase_heading(
-            ui,
-            if register {
-                "Create account"
-            } else {
-                "Sign in"
-            },
+        ui.label(
+            egui::RichText::new(&self.url)
+                .monospace()
+                .color(phase::MUTED),
         );
-        ui.weak(&self.url);
         if let Some(pair) = &self.pairing {
-            ui.label("Compare this fingerprint with the host");
+            ui.label("Compare this fingerprint with the host.");
             ui.monospace(pair.fingerprint());
         }
-        ui.add_space(6.);
+        ui.add_space(4.);
+        ui.separator();
+        let mut selected = method;
+        phase::well().inner_margin(4).show(ui, |ui| {
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 4.;
+                let width = (ui.available_width() - 4.) / 2.;
+                for (mode, label) in [
+                    (SignInMethod::DeviceCode, "Device code"),
+                    (SignInMethod::Password, "Password"),
+                ] {
+                    if ui
+                        .add_sized([width, 32.], phase::tab(label, method == mode))
+                        .clicked()
+                    {
+                        selected = mode;
+                    }
+                }
+            });
+        });
+        if selected != method {
+            self.password.clear();
+            self.invite.clear();
+            self.note.clear();
+            self.error = None;
+            self.sign_in_method = selected;
+            return;
+        }
+        ui.add_space(4.);
         if method == SignInMethod::DeviceCode {
+            ui.label("Device name");
+            ui.add(phase::input(&mut self.device));
+            ui.add_space(4.);
             if ui
                 .add_sized(
-                    [ui.available_width(), 46.],
+                    [ui.available_width(), 40.],
                     phase::primary("Sign in with a device code"),
                 )
                 .clicked()
@@ -303,33 +384,25 @@ impl App {
                 self.start_device_code(private_only);
                 return;
             }
-            ui.collapsing("Device name", |ui| {
-                ui.add(egui::TextEdit::singleline(&mut self.device).desired_width(f32::INFINITY));
-            });
             ui.separator();
-            ui.horizontal_wrapped(|ui| {
-                if ui.button("Use a password").clicked() {
-                    self.sign_in_method = SignInMethod::Password;
-                }
+            ui.vertical_centered(|ui| {
                 if ui.add(phase::quiet("Use an invite")).clicked() {
                     self.sign_in_method = SignInMethod::Invite;
+                    self.note.clear();
+                    self.error = None;
                 }
             });
             return;
         }
         ui.label("Account");
-        ui.add(egui::TextEdit::singleline(&mut self.account).desired_width(f32::INFINITY));
+        ui.add(phase::input(&mut self.account));
         ui.label("Password");
-        ui.add(
-            egui::TextEdit::singleline(&mut self.password)
-                .password(true)
-                .desired_width(f32::INFINITY),
-        );
+        ui.add(phase::input(&mut self.password).password(true));
         ui.label("Device name");
-        ui.add(egui::TextEdit::singleline(&mut self.device).desired_width(f32::INFINITY));
+        ui.add(phase::input(&mut self.device));
         if register {
             ui.label("Invite");
-            ui.add(egui::TextEdit::singleline(&mut self.invite).desired_width(f32::INFINITY));
+            ui.add(phase::input(&mut self.invite));
         }
         if private_only {
             ui.label("Your device token will be saved in Buddy’s private app data.");
@@ -351,7 +424,7 @@ impl App {
             (false, false) => "Sign in",
             (true, false) => "Create account",
         };
-        if ui.add_enabled(ready, phase::primary(action)).clicked() {
+        if phase::full_primary(ui, action, ready).clicked() {
             let url = self.url.clone();
             let login = Login {
                 account: self.account.clone(),

@@ -1,7 +1,7 @@
 //! Device-local selections stay here until the player saves the complete review.
 use super::{Detail, phase};
 use crate::{
-    files::Preview,
+    files::{Preview, ReviewedBinding},
     model::{Kind, Recipe, Slot, key},
     setup::{ReviewedSetup, Selection},
 };
@@ -68,10 +68,21 @@ impl Location {
             .as_ref()
             .is_some_and(|p| d.bindings.get(&self.name).is_some_and(|b| &b.path == p))
     }
+    fn changed_root(&self, d: &Detail) -> Option<&Path> {
+        let saved = d.bindings.get(&self.name)?;
+        let ReviewedBinding::Existing(current) = &self.preview()?.binding else {
+            return None;
+        };
+        (self.path.as_deref() == Some(saved.path.as_path()) && !saved.matches_binding(current))
+            .then_some(current.path.as_path())
+    }
 }
 
 pub(super) enum Action {
-    Save(ReviewedSetup),
+    Save {
+        changes: ReviewedSetup,
+        changed_roots: Vec<PathBuf>,
+    },
     RemoveSlot(String),
 }
 
@@ -456,6 +467,9 @@ impl Review {
                                 } else {
                                     ui.weak("Choose a location");
                                 }
+                                if r.checked && r.changed_root(d).is_some() {
+                                    ui.colored_label(phase::ORANGE, "Location needs approval");
+                                }
                             });
                         });
                     });
@@ -696,7 +710,7 @@ impl Review {
                 return Err("Selected locations overlap".into());
             }
             paths.push(path);
-            if !r.unchanged(d) {
+            if !r.unchanged(d) || r.changed_root(d).is_some() {
                 let binding = r
                     .preview()
                     .ok_or("Review the selected locations")?
@@ -880,7 +894,22 @@ impl Review {
             .filter_map(|r| r.preview())
             .map(|p| p.bytes)
             .sum();
-        let selected = self.selection(d, title);
+        let reapprove = total.iter().any(|r| r.changed_root(d).is_some());
+        let label = if reapprove {
+            "Review changed locations…"
+        } else {
+            "Save setup"
+        };
+        let selected = self.selection(d, title).and_then(|changes| {
+            if reapprove
+                && total
+                    .iter()
+                    .any(|r| matches!(r.inventory, Inventory::Waiting | Inventory::Scanning { .. }))
+            {
+                return Err("Checking selected locations…".into());
+            }
+            Ok(changes)
+        });
         let tip = selected.as_ref().err().cloned().unwrap_or_default();
         let mut save = false;
         phase::panel()
@@ -904,14 +933,20 @@ impl Review {
                     },
                     |ui| {
                         save = ui
-                            .add_enabled(selected.is_ok(), phase::primary("Save setup"))
+                            .add_enabled(selected.is_ok(), phase::primary(label))
                             .on_disabled_hover_text(tip)
                             .clicked();
                     },
                 );
             });
         if save {
-            return selected.ok().map(Action::Save);
+            return selected.ok().map(|changes| Action::Save {
+                changes,
+                changed_roots: total
+                    .into_iter()
+                    .filter_map(|r| r.changed_root(d).map(Path::to_owned))
+                    .collect(),
+            });
         }
         None
     }

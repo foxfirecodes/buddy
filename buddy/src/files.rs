@@ -17,13 +17,72 @@ use std::{
 pub struct Binding {
     pub path: PathBuf,
     #[cfg(unix)]
-    dev: u64,
-    #[cfg(unix)]
-    ino: u64,
+    #[serde(flatten)]
+    unix: UnixRoot,
     #[cfg(windows)]
     #[serde(default)]
     identity: Option<(u64, u64)>,
 }
+
+#[cfg(unix)]
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+struct UnixRoot {
+    dev: u64,
+    ino: u64,
+    #[cfg(target_os = "linux")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    filesystem: Option<LinuxFilesystem>,
+}
+
+#[cfg(unix)]
+impl UnixRoot {
+    fn read(dir: &Dir) -> Result<Self> {
+        use cap_std::fs::MetadataExt;
+        let metadata = dir.dir_metadata()?;
+        Ok(Self {
+            dev: metadata.dev(),
+            ino: metadata.ino(),
+            #[cfg(target_os = "linux")]
+            filesystem: LinuxFilesystem::read(dir),
+        })
+    }
+
+    fn matches(&self, current: &Self) -> bool {
+        if self.ino != current.ino {
+            return false;
+        }
+        #[cfg(target_os = "linux")]
+        if let Some(filesystem) = self.filesystem {
+            return current.filesystem == Some(filesystem);
+        }
+        self.dev == current.dev
+    }
+}
+
+#[cfg(target_os = "linux")]
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
+struct LinuxFilesystem {
+    kind: u32,
+    id: [i32; 2],
+}
+
+#[cfg(target_os = "linux")]
+impl LinuxFilesystem {
+    fn read(dir: &Dir) -> Option<Self> {
+        let stat = rustix::fs::fstatfs(dir).ok()?;
+        let kind = stat.f_type as u32;
+        // Btrfs derives its ID from the filesystem UUID and subvolume, and
+        // ext4 derives it from the filesystem UUID. Other drivers may return
+        // a device number or a synthetic value.
+        if !matches!(kind, 0x9123_683e | 0xef53) {
+            return None;
+        }
+        // SAFETY: Linux's fsid_t is two initialized C ints on both rustix backends.
+        let id: [i32; 2] = unsafe { std::mem::transmute(stat.f_fsid) };
+        (id != [0; 2]).then_some(Self { kind, id })
+    }
+}
+
 #[cfg(windows)]
 fn identity(dir: &Dir) -> Result<(u64, u64)> {
     let info = winapi_util::file::information(dir.try_clone()?.into_std_file())?;
@@ -46,17 +105,33 @@ impl Binding {
     pub fn for_selection(path: &Path, kind: &Kind, reviewed: Option<&Self>) -> Result<Self> {
         let actual = Self::new(path, kind)?;
         ensure!(
-            reviewed.is_none_or(|prior| prior == &actual),
+            reviewed.is_none_or(|prior| prior.matches_binding(&actual)),
             "selected root changed after preview; review the files again"
         );
         Ok(actual)
     }
+    pub(crate) fn matches_binding(&self, current: &Self) -> bool {
+        if self.path != current.path {
+            return false;
+        }
+        #[cfg(unix)]
+        {
+            self.unix.matches(&current.unix)
+        }
+        #[cfg(windows)]
+        {
+            self.identity == current.identity
+        }
+        #[cfg(not(any(unix, windows)))]
+        {
+            true
+        }
+    }
+
     fn matches_dir(&self, dir: &Dir) -> Result<bool> {
         #[cfg(unix)]
         {
-            use cap_std::fs::MetadataExt;
-            let m = dir.dir_metadata()?;
-            Ok(m.dev() == self.dev && m.ino() == self.ino)
+            Ok(self.unix.matches(&UnixRoot::read(dir)?))
         }
         #[cfg(windows)]
         {
@@ -88,12 +163,10 @@ impl Binding {
         }
         #[cfg(unix)]
         {
-            use std::os::unix::fs::MetadataExt;
-            let m = fs::metadata(root)?;
+            let dir = Dir::open_ambient_dir(root, ambient_authority())?;
             Ok(Self {
                 path,
-                dev: m.dev(),
-                ino: m.ino(),
+                unix: UnixRoot::read(&dir)?,
             })
         }
         #[cfg(windows)]
@@ -603,7 +676,7 @@ impl std::fmt::Display for SaveLocation {
             ),
             Self::Changed(path) => write!(
                 f,
-                "The drive or root changed. Reconnect the original save location at {} or review it in Edit files.",
+                "The drive or root changed. Reconnect the original save location at {} or review and approve the current location in Edit files.",
                 path.display()
             ),
         }
@@ -612,6 +685,22 @@ impl std::fmt::Display for SaveLocation {
 impl std::error::Error for SaveLocation {}
 
 impl Files {
+    pub(crate) fn open_for_sync(
+        recipe: &Recipe,
+        bindings: &mut BTreeMap<String, Binding>,
+        home: &Path,
+    ) -> Result<Self> {
+        let files = Self::open(recipe, bindings, home)?;
+        #[cfg(target_os = "linux")]
+        for (name, root) in &files.roots {
+            let binding = bindings.get_mut(name).expect("opened binding");
+            if binding.unix.filesystem.is_none() {
+                binding.unix.filesystem = LinuxFilesystem::read(&root.dir);
+            }
+        }
+        Ok(files)
+    }
+
     pub fn open(
         recipe: &Recipe,
         bindings: &BTreeMap<String, Binding>,
@@ -1136,6 +1225,52 @@ pub struct Restore {
     pub op: String,
     pub before: Tree,
     pub after: Tree,
+}
+
+#[cfg(all(test, target_os = "linux"))]
+mod binding_tests {
+    use super::*;
+
+    #[test]
+    fn the_same_filesystem_and_directory_survive_device_renumbering() -> Result<()> {
+        let approved: Binding = serde_json::from_value(serde_json::json!({
+            "path": "/games/saves",
+            "dev": 32,
+            "ino": 256,
+            "filesystem": { "kind": 0x9123_683e_u32, "id": [71, 86] }
+        }))?;
+        let mut current = approved.clone();
+        current.unix.dev = 42;
+        assert!(approved.matches_binding(&current));
+
+        current.unix.ino += 1;
+        assert!(!approved.matches_binding(&current));
+
+        current = approved.clone();
+        current.unix.filesystem.as_mut().unwrap().id[1] += 1;
+        assert!(!approved.matches_binding(&current));
+
+        current.unix.filesystem = None;
+        assert!(!approved.matches_binding(&current));
+        Ok(())
+    }
+
+    #[test]
+    fn a_legacy_binding_only_trusts_the_original_device_number_and_inode() -> Result<()> {
+        let legacy = serde_json::json!({ "path": "/games/saves", "dev": 32, "ino": 256 });
+        let approved: Binding = serde_json::from_value(legacy.clone())?;
+        assert_eq!(serde_json::to_value(&approved)?, legacy);
+        let mut current = approved.clone();
+        current.unix.filesystem = Some(LinuxFilesystem {
+            kind: 0x9123_683e,
+            id: [71, 86],
+        });
+        assert!(approved.matches_binding(&current));
+
+        current.unix.dev = 42;
+        assert!(!approved.matches_binding(&current));
+        Ok(())
+    }
 }
 
 #[cfg(test)]

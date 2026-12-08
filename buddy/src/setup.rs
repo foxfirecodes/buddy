@@ -611,10 +611,12 @@ fn apply(local: &Local, api: &Api, s: &mut Setup, remote: &GameInfo, ui: Interfa
         }
     }
     for (name, b) in &d.bindings {
-        if s.bindings.get(name).is_some_and(|old| old != b) {
+        let old = s.bindings.get(name);
+        let changed = old.is_none_or(|old| !old.matches_binding(b));
+        if changed && old.is_some() {
             s.base = None;
         }
-        if s.bindings.get(name) != Some(b) {
+        if changed {
             s.offline_prep = None;
         }
         s.bindings.insert(name.clone(), b.clone());

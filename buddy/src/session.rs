@@ -580,7 +580,7 @@ pub fn synchronize(local: &Local, g: &str, options: RunOptions, ui: Interface) -
                     }
                 }
                 recover_local(local, &c, &mut s, &scope, &cache, ui)?;
-                let files = Files::open(&scope, &s.bindings, &local.home)?;
+                let files = Files::open_for_sync(&scope, &mut s.bindings, &local.home)?;
                 let before = files.capture(&s.recipe, &cache, None)?;
                 drop(files);
                 if !before.populated() && s.base.as_ref().is_none_or(Tree::populated) {
@@ -731,7 +731,7 @@ pub fn synchronize(local: &Local, g: &str, options: RunOptions, ui: Interface) -
             })?;
             return Ok(0);
         }
-        let files = Files::open(&scope, &s.bindings, &local.home)?;
+        let files = Files::open_for_sync(&scope, &mut s.bindings, &local.home)?;
         if let Some(id) = options.restore
             && matches!(ui, Interface::Window)
         {

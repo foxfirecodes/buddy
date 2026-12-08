@@ -68,7 +68,11 @@ impl App {
                     });
                     return;
                 }
-                let review::Action::Save(changes) = action else {
+                let review::Action::Save {
+                    changes,
+                    changed_roots,
+                } = action
+                else {
                     unreachable!()
                 };
                 let base = d.baseline.clone();
@@ -90,6 +94,21 @@ impl App {
                         );
                         ensure!(
                             choose(title, &message, &["Cancel", "Save setup"])? == 1,
+                            Cancelled
+                        );
+                    }
+                    if !changed_roots.is_empty() {
+                        let paths = changed_roots
+                            .iter()
+                            .map(|path| path.display().to_string())
+                            .collect::<Vec<_>>()
+                            .join("\n");
+                        ensure!(
+                            choose(
+                                "Approve save locations",
+                                &format!("Sync saves to these locations?\n\n{paths}"),
+                                &["Cancel", "Approve locations"],
+                            )? == 1,
                             Cancelled
                         );
                     }
